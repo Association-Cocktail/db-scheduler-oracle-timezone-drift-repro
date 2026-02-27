@@ -1,0 +1,35 @@
+plugins {
+    id 'java'
+}
+
+group = 'com.example'
+version = '0.0.1-SNAPSHOT'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+ext {
+    testcontainersVersion = '1.21.4'
+}
+
+dependencies {
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testImplementation "org.testcontainers:junit-jupiter:${testcontainersVersion}"
+    testImplementation "org.testcontainers:oracle-xe:${testcontainersVersion}"
+    testImplementation 'com.oracle.database.jdbc:ojdbc11:23.6.0.24.10'
+    testImplementation 'com.github.kagkarlsson:db-scheduler:16.7.0'
+}
+
+test {
+    useJUnitPlatform()
+    include '**/*Test.class'
+    include '**/*IT.class'
+}
