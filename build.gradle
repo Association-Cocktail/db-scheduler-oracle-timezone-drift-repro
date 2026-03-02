@@ -25,7 +25,7 @@ dependencies {
     testImplementation "org.testcontainers:junit-jupiter:${testcontainersVersion}"
     testImplementation "org.testcontainers:oracle-xe:${testcontainersVersion}"
     testImplementation 'com.oracle.database.jdbc:ojdbc11:23.6.0.24.10'
-    testImplementation 'com.github.kagkarlsson:db-scheduler:16.7.0'
+    testImplementation 'com.github.kagkarlsson:db-scheduler:16.7.1'
 }
 
 test {

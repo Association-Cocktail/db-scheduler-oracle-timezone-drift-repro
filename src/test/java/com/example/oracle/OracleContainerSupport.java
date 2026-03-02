@@ -8,6 +8,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
+import java.time.LocalDateTime;
 import java.util.Calendar;
 import java.util.TimeZone;
 import java.util.UUID;
@@ -20,6 +21,16 @@ import org.testcontainers.containers.OracleContainer;
 import org.testcontainers.utility.DockerImageName;
 
 public final class OracleContainerSupport {
+
+    public record WithTimeZoneProbe(
+        Instant expectedInstant,
+        OffsetDateTime storedExecutionTime,
+        Instant extractedUtcInstant,
+        LocalDateTime expectedUtcLocalDateTime,
+        String sessionTimeZone,
+        String dbTimeZone
+    ) {
+    }
 
     private static final OracleContainer CONTAINER = new OracleContainer(
         DockerImageName.parse("gvenzl/oracle-free:23-slim")
@@ -130,6 +141,78 @@ public final class OracleContainerSupport {
             }
         } catch (SQLException ex) {
             throw new IllegalStateException("Failed Oracle TIMESTAMP WITH TIME ZONE roundtrip", ex);
+        }
+    }
+
+    public WithTimeZoneProbe scheduleOnceAndProbeWithTimeZone(DataSource dataSource, Instant expected) {
+        String uniqueSuffix = UUID.randomUUID().toString().replace("-", "");
+        String taskName = "utc-wtz-task-" + uniqueSuffix;
+        String taskInstance = "utc-wtz-instance-" + uniqueSuffix;
+        String selectSql = """
+            SELECT execution_time, SYS_EXTRACT_UTC(execution_time)
+            FROM scheduled_tasks
+            WHERE task_name = ? AND task_instance = ?
+            """;
+
+        var task = Tasks.oneTime(taskName, Void.class)
+            .execute((taskExecutionContext, executionContext) -> {
+            });
+
+        Scheduler scheduler = Scheduler.create(dataSource, task)
+            .alwaysPersistTimestampInUTC()
+            .build();
+
+        scheduler.start();
+        try {
+            scheduler.schedule(task.instance(taskInstance), expected);
+
+            try (Connection connection = dataSource.getConnection();
+                 PreparedStatement select = connection.prepareStatement(selectSql);
+                 PreparedStatement timezones = connection.prepareStatement("SELECT sessiontimezone, dbtimezone FROM dual")) {
+                select.setString(1, taskName);
+                select.setString(2, taskInstance);
+
+                OffsetDateTime storedExecutionTime;
+                Instant extractedUtcInstant;
+
+                try (ResultSet rs = select.executeQuery()) {
+                    if (!rs.next()) {
+                        throw new IllegalStateException("No row found in scheduled_tasks");
+                    }
+                    storedExecutionTime = rs.getObject(1, OffsetDateTime.class);
+                    if (storedExecutionTime == null) {
+                        throw new IllegalStateException("No execution_time found in scheduled_tasks");
+                    }
+                    Timestamp extractedUtc = rs.getTimestamp(2, Calendar.getInstance(TimeZone.getTimeZone("UTC")));
+                    if (extractedUtc == null) {
+                        throw new IllegalStateException("No SYS_EXTRACT_UTC(execution_time) found in scheduled_tasks");
+                    }
+                    extractedUtcInstant = extractedUtc.toInstant();
+                }
+
+                String sessionTimeZone;
+                String dbTimeZone;
+                try (ResultSet tz = timezones.executeQuery()) {
+                    if (!tz.next()) {
+                        throw new IllegalStateException("Could not read session/db timezone");
+                    }
+                    sessionTimeZone = tz.getString(1);
+                    dbTimeZone = tz.getString(2);
+                }
+
+                return new WithTimeZoneProbe(
+                    expected,
+                    storedExecutionTime,
+                    extractedUtcInstant,
+                    LocalDateTime.ofInstant(expected, java.time.ZoneOffset.UTC),
+                    sessionTimeZone,
+                    dbTimeZone
+                );
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("Failed db-scheduler WITH TIME ZONE probe", ex);
+        } finally {
+            scheduler.stop();
         }
     }
 }
